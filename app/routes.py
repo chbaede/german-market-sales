@@ -557,7 +557,7 @@ def filter_offers_by_week(offers: list[Offer], week: str, today: date | None = N
         start = _next_week_start(today)
         end = start + timedelta(days=6)
         return [offer for offer in offers if _is_relevant_for_next_week(offer, start, end)]
-    return [offer for offer in offers if _is_active_on(offer, today)]
+    return [offer for offer in offers if _is_relevant_for_current_week(offer, today)]
 
 
 def sort_offers(offers: list[Offer], sort: str) -> list[Offer]:
@@ -865,6 +865,19 @@ def _is_relevant_for_next_week(offer: Offer, start: date, end: date) -> bool:
     if valid_to and valid_to >= start:
         return True
     return False
+
+
+def _is_relevant_for_current_week(offer: Offer, today: date) -> bool:
+    valid_from = _offer_date(offer.valid_from)
+    valid_to = _offer_date(offer.valid_to)
+    current_start = today - timedelta(days=today.weekday())
+    current_end = current_start + timedelta(days=6)
+
+    if valid_from and valid_from > current_end:
+        return False
+    if valid_to and valid_to < today:
+        return False
+    return True
 
 
 def _is_active_on(offer: Offer, day: date) -> bool:

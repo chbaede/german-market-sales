@@ -104,3 +104,20 @@ def test_supermarket_page_defaults_to_next_week_on_sunday(monkeypatch):
     # The 'next' week pill should be active on Sunday by default
     assert "week=next" in html or "Next Week Deal" in html
 
+
+def test_current_week_includes_deals_starting_later_in_current_week():
+    # Wednesday Nov 25, 2026
+    today = date(2026, 11, 25)
+    # Deal starts Thursday Nov 26 and ends Saturday Nov 28
+    thursday_deal = _offer("kerrygold", "2026-11-26T00:00:00+01:00", "2026-11-28T23:59:59+01:00", "edeka")
+    # Expired deal that ended Tuesday Nov 24
+    expired_deal = _offer("expired", "2026-11-23T00:00:00+01:00", "2026-11-24T23:59:59+01:00", "edeka")
+    # Next week deal that starts Monday Nov 30
+    next_week_deal = _offer("next_week", "2026-11-30T00:00:00+01:00", "2026-12-05T23:59:59+01:00", "edeka")
+
+    current_offers = filter_offers_by_week([thursday_deal, expired_deal, next_week_deal], "current", today=today)
+    assert thursday_deal in current_offers
+    assert expired_deal not in current_offers
+    assert next_week_deal not in current_offers
+
+

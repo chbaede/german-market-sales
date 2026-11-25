@@ -293,6 +293,43 @@ def test_supermarket_page_shows_all_offers_without_truncating_to_60(monkeypatch)
     assert html_limited.count('data-offer-id="') == 50
 
 
+def test_supermarket_page_shows_current_week_midweek_deals(monkeypatch):
+    import app.routes as routes
+
+    class FrozenWednesdayDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 25, 12, 0, 0, tzinfo=tz)
+
+    offer = _offer(
+        "Kerrygold Butter oder extra",
+        "edeka",
+        category="dairy",
+        price=1.49,
+        valid_to="2026-11-28T23:59:59+01:00",
+    )
+    offer.valid_from = "2026-11-26T00:00:00+01:00"
+
+    class FakeOfferService:
+        def get_offers(self, zip_code: str, refresh: bool = False) -> OfferResult:
+            return OfferResult(
+                offers=[offer],
+                fetched_at="2026-11-25T10:00:00+00:00",
+                warnings=[],
+            )
+
+    fake_service = FakeOfferService()
+    monkeypatch.setattr(routes, "datetime", FrozenWednesdayDateTime)
+    monkeypatch.setattr(routes, "offer_service", lambda: fake_service)
+    app = create_app()
+    response = app.test_client().get("/?retailer=edeka&week=current")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Kerrygold Butter oder extra" in html
+    assert "26.11.2026 – 28.11.2026" in html
+
+
 def _offer(
     title: str,
     retailer_slug: str,

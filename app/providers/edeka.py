@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta
 import re
 from urllib.parse import urljoin
 
@@ -7,9 +8,11 @@ from bs4 import BeautifulSoup, Tag
 
 from app.models import Offer
 from app.providers.base import (
+    BERLIN_TZ,
     OfferProvider,
     clean_text,
     compute_discount_percent,
+    date_to_berlin_iso,
     german_date_to_berlin_iso,
     join_text,
     source_offer_id_from_key,
@@ -199,7 +202,7 @@ class EdekaProvider(OfferProvider):
 
         unit_price, unit = _unit_price(dialog)
         description = _description(dialog, price_note, market_name)
-        valid_from = _valid_from(dialog) or fallback_from
+        valid_from, valid_to = _dialog_validity(dialog, fallback_from, fallback_to)
 
         clean_store_id = str(store_id).strip() if store_id is not None else ""
         has_store_identity = bool(clean_store_id and (market_name or store_address))
@@ -313,7 +316,7 @@ class EdekaProvider(OfferProvider):
             discount_percent=discount_percent,
             description=description,
             valid_from=valid_from,
-            valid_to=fallback_to,
+            valid_to=valid_to,
             image_url=_image_url(dialog),
             source_url=source_url,
             requested_zip_code=requested_zip,
@@ -456,13 +459,151 @@ def _description(dialog: Tag, price_note: str, market_name: str | None) -> str:
     return join_text(detail_text, price_note, market_name)
 
 
-def _valid_from(dialog: Tag) -> str | None:
-    for node in dialog.find_all("strong"):
-        text = clean_text(node.get_text(" ", strip=True))
-        match = re.search(r"Gültig ab\s+(\d{2}\.\d{2}\.\d{4})", text)
-        if match:
-            return german_date_to_berlin_iso(match.group(1), end_of_day=False)
-    return None
+GERMAN_WEEKDAYS: dict[str, int] = {
+    "mo": 0, "montag": 0,
+    "di": 1, "dienstag": 1,
+    "mi": 2, "mittwoch": 2,
+    "do": 3, "donnerstag": 3,
+    "fr": 4, "freitag": 4,
+    "sa": 5, "samstag": 5,
+    "so": 6, "sonntag": 6,
+}
+
+
+def _dialog_validity(dialog: Tag, fallback_from: str | None, fallback_to: str | None) -> tuple[str | None, str | None]:
+    base_year = int(fallback_from[:4]) if fallback_from else datetime.now(BERLIN_TZ).year
+    base_date = datetime.fromisoformat(fallback_from).date() if fallback_from else None
+
+    # Collect candidate texts from tags and badges in the dialog
+    candidate_texts: list[str] = []
+    for node in dialog.find_all(["strong", "span", "p"]):
+        txt = clean_text(node.get_text(" ", strip=True))
+        if txt and len(txt) <= 60:
+            candidate_texts.append(txt)
+
+    for text in candidate_texts:
+        # 1. Range: vom DD.MM. bis DD.MM. or DD.MM. - DD.MM.
+        m_range = re.search(
+            r"(?:vom\s+)?(\d{1,2})\.(\d{1,2})\.(?:\s*(\d{4}))?\s*(?:bis|–|-)\s*(?:zum\s*)?(\d{1,2})\.(\d{1,2})\.(?:\s*(\d{4}))?",
+            text,
+            re.IGNORECASE,
+        )
+        if m_range:
+            d1, m1, y1, d2, m2, y2 = m_range.groups()
+            yr1 = int(y1) if y1 else base_year
+            yr2 = int(y2) if y2 else (yr1 + 1 if int(m2) < int(m1) else yr1)
+            try:
+                dt1 = date(yr1, int(m1), int(d1))
+                dt2 = date(yr2, int(m2), int(d2))
+                return (
+                    date_to_berlin_iso(dt1, end_of_day=False),
+                    date_to_berlin_iso(dt2, end_of_day=True),
+                )
+            except ValueError:
+                pass
+
+        # 2. nur am DD.MM. or nur am [Wochentag], DD.MM.
+        m_nur = re.search(
+            r"\bnur\s+(?:am\s+)?(?:[a-zA-ZäöüÄÖÜß\.,\s]+)?(\d{1,2})\.(\d{1,2})\.(?:\s*(\d{4}))?",
+            text,
+            re.IGNORECASE,
+        )
+        if m_nur:
+            d, m, y = m_nur.groups()
+            yr = int(y) if y else base_year
+            try:
+                dt = date(yr, int(m), int(d))
+                return (
+                    date_to_berlin_iso(dt, end_of_day=False),
+                    date_to_berlin_iso(dt, end_of_day=True),
+                )
+            except ValueError:
+                pass
+
+        # 3. ab DD.MM. or Gültig ab DD.MM.
+        m_ab = re.search(
+            r"\b(?:gültig\s+)?ab\s+(?:[a-zA-ZäöüÄÖÜß\.,\s]+)?(\d{1,2})\.(\d{1,2})\.(?:\s*(\d{4}))?",
+            text,
+            re.IGNORECASE,
+        )
+        if m_ab:
+            d, m, y = m_ab.groups()
+            yr = int(y) if y else base_year
+            try:
+                dt = date(yr, int(m), int(d))
+                return (
+                    date_to_berlin_iso(dt, end_of_day=False),
+                    fallback_to,
+                )
+            except ValueError:
+                pass
+
+        # 4. bis DD.MM. or Gültig bis DD.MM.
+        m_bis = re.search(
+            r"\b(?:gültig\s+)?bis\s+(?:zum\s+)?(?:[a-zA-ZäöüÄÖÜß\.,\s]+)?(\d{1,2})\.(\d{1,2})\.(?:\s*(\d{4}))?",
+            text,
+            re.IGNORECASE,
+        )
+        if m_bis:
+            d, m, y = m_bis.groups()
+            yr = int(y) if y else base_year
+            try:
+                dt = date(yr, int(m), int(d))
+                return (
+                    fallback_from,
+                    date_to_berlin_iso(dt, end_of_day=True),
+                )
+            except ValueError:
+                pass
+
+        # 5. Weekday only: nur am Freitag, nur Samstag, etc.
+        if base_date:
+            m_nur_wd = re.search(
+                r"\bnur\s+(?:am\s+)?(montag|mo\.?|dienstag|di\.?|mittwoch|mi\.?|donnerstag|do\.?|freitag|fr\.?|samstag|sa\.?|sonntag|so\.?)\b",
+                text,
+                re.IGNORECASE,
+            )
+            if m_nur_wd:
+                wd_str = m_nur_wd.group(1).rstrip(".").lower()
+                target_wd = GERMAN_WEEKDAYS.get(wd_str)
+                if target_wd is not None:
+                    target_dt = base_date + timedelta(days=(target_wd - base_date.weekday()) % 7)
+                    return (
+                        date_to_berlin_iso(target_dt, end_of_day=False),
+                        date_to_berlin_iso(target_dt, end_of_day=True),
+                    )
+
+            # 6. Friday & Saturday combinations: Fr. & Sa., Freitag und Samstag
+            m_fr_sa = re.search(r"\b(?:nur\s+)?(fr(?:eitag)?\.?\s*(?:und|&|\+)\s*sa(?:mstag)?\.?)\b", text, re.IGNORECASE)
+            if m_fr_sa:
+                dt_fr = base_date + timedelta(days=(4 - base_date.weekday()) % 7)
+                dt_sa = base_date + timedelta(days=(5 - base_date.weekday()) % 7)
+                return (
+                    date_to_berlin_iso(dt_fr, end_of_day=False),
+                    date_to_berlin_iso(dt_sa, end_of_day=True),
+                )
+
+            # 7. Weekday start: ab Donnerstag, ab Do., etc.
+            m_wd = re.search(
+                r"\bab\s+(montag|mo\.?|dienstag|di\.?|mittwoch|mi\.?|donnerstag|do\.?|freitag|fr\.?|samstag|sa\.?|sonntag|so\.?)\b",
+                text,
+                re.IGNORECASE,
+            )
+            if m_wd:
+                wd_str = m_wd.group(1).rstrip(".").lower()
+                target_wd = GERMAN_WEEKDAYS.get(wd_str)
+                if target_wd is not None:
+                    target_dt = base_date + timedelta(days=(target_wd - base_date.weekday()) % 7)
+                    return (
+                        date_to_berlin_iso(target_dt, end_of_day=False),
+                        fallback_to,
+                    )
+
+    return fallback_from, fallback_to
+
+
+def _valid_from(dialog: Tag, fallback_from: str | None = None, fallback_to: str | None = None) -> str | None:
+    return _dialog_validity(dialog, fallback_from, fallback_to)[0]
 
 
 def _image_url(dialog: Tag) -> str | None:

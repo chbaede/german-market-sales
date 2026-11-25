@@ -129,3 +129,66 @@ def test_edeka_request_falls_back_to_browser_on_403(monkeypatch):
     assert response.status_code == 200
 
 
+def test_edeka_dialog_validity_parses_deal_specific_dates():
+    html = """
+    <html>
+      <body>
+        <p>Gültig vom 23.11.2026 bis zum 28.11.2026.</p>
+        <dialog id="dialog-angebot-kerrygold">
+          <h3><span>Angebot:</span> Kerrygold Butter oder extra</h3>
+          <strong class="theme-grey-light">ab 26.11.</strong>
+          <div class="sr-only">Rabattierter Preis von 1.49 €</div>
+        </dialog>
+        <dialog id="dialog-angebot-single-day">
+          <h3><span>Angebot:</span> Frisches Hackfleisch</h3>
+          <strong>nur am 27.11.</strong>
+          <div class="sr-only">Festpreis von 3.99 €</div>
+        </dialog>
+        <dialog id="dialog-angebot-weekday">
+          <h3><span>Angebot:</span> Wochenend Schokolade</h3>
+          <strong>ab Donnerstag</strong>
+          <div class="sr-only">Festpreis von 0.99 €</div>
+        </dialog>
+        <dialog id="dialog-angebot-fr-sa">
+          <h3><span>Angebot:</span> Coca-Cola Kiste</h3>
+          <strong>Fr. & Sa.</strong>
+          <div class="sr-only">Festpreis von 9.99 €</div>
+        </dialog>
+        <dialog id="dialog-angebot-nur-sa">
+          <h3><span>Angebot:</span> Frische Erdbeeren</h3>
+          <strong>nur Samstag</strong>
+          <div class="sr-only">Festpreis von 1.99 €</div>
+        </dialog>
+      </body>
+    </html>
+    """
+    offers = EdekaProvider.offers_from_html(html, limit=10, source_url="https://example.test")
+    assert len(offers) == 5
+
+    # 1. ab 26.11. starts Thursday 26.11 and ends Saturday 28.11
+    assert offers[0].title == "Kerrygold Butter oder extra"
+    assert offers[0].valid_from == "2026-11-26T00:00:00+01:00"
+    assert offers[0].valid_to == "2026-11-28T23:59:59+01:00"
+
+    # 2. nur am 27.11. is single-day Friday 27.11
+    assert offers[1].title == "Frisches Hackfleisch"
+    assert offers[1].valid_from == "2026-11-27T00:00:00+01:00"
+    assert offers[1].valid_to == "2026-11-27T23:59:59+01:00"
+
+    # 3. ab Donnerstag starts Thursday 26.11
+    assert offers[2].title == "Wochenend Schokolade"
+    assert offers[2].valid_from == "2026-11-26T00:00:00+01:00"
+    assert offers[2].valid_to == "2026-11-28T23:59:59+01:00"
+
+    # 4. Fr. & Sa. is Friday 27.11 to Saturday 28.11
+    assert offers[3].title == "Coca-Cola Kiste"
+    assert offers[3].valid_from == "2026-11-27T00:00:00+01:00"
+    assert offers[3].valid_to == "2026-11-28T23:59:59+01:00"
+
+    # 5. nur Samstag is Saturday 28.11
+    assert offers[4].title == "Frische Erdbeeren"
+    assert offers[4].valid_from == "2026-11-28T00:00:00+01:00"
+    assert offers[4].valid_to == "2026-11-28T23:59:59+01:00"
+
+
+
