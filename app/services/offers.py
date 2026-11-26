@@ -101,16 +101,22 @@ class OfferService:
         warnings = list(dict.fromkeys(warnings))
 
         if not offers:
-            cached = self._read_cache(zip_code)
+            cached = self._read_cache(zip_code) or self._read_cache(DEFAULT_CACHE_ZIP)
             if cached:
                 warnings.append("새 데이터를 가져오지 못해 캐시를 표시합니다.")
                 return OfferResult(
                     offers=self._cached_offers(cached),
-                    fetched_at=cached["fetched_at"],
+                    fetched_at=cached.get("fetched_at"),
                     warnings=warnings,
                     from_cache=True,
                 )
-            raise RuntimeError("No offers could be fetched from any provider.")
+            warnings.append("할인 데이터를 일시적으로 가져오지 못했습니다. 잠시 후 다시 시도해주세요.")
+            return OfferResult(
+                offers=[],
+                fetched_at=datetime.now(UTC).isoformat(timespec="seconds"),
+                warnings=warnings,
+                from_cache=False,
+            )
 
         fetched_at = datetime.now(UTC).isoformat(timespec="seconds")
         offers = self._normalize_categories(offers, zip_code=zip_code)

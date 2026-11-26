@@ -137,7 +137,23 @@ def render_offer_page(
     if default_week == "current" and datetime.now(BERLIN_TZ).weekday() == 6:
         default_week = "next"
     selected_week = _clean_week(request.args.get("week"), week_labels, default_week)
-    result = load_offers_for_request(service, zip_code)
+    try:
+        result = load_offers_for_request(service, zip_code)
+    except Exception as exc:
+        LOGGER.exception("Failed to load offers for zip_code=%s: %s", zip_code, exc)
+        cached_getter = getattr(service, "get_cached_offers", None)
+        cached = cached_getter(zip_code) if cached_getter else None
+        if not cached and cached_getter:
+            cached = cached_getter(DEFAULT_CACHE_ZIP)
+        if cached:
+            result = cached
+            result.warnings.append("데이터 서버 연결이 지연되어 캐시된 할인 정보를 표시합니다.")
+        else:
+            result = OfferResult(
+                offers=[],
+                fetched_at=datetime.now(BERLIN_TZ).isoformat(),
+                warnings=["데이터를 일시적으로 불러올 수 없습니다. 잠시 후 새로고침을 눌러주세요."],
+            )
 
     selected_retailers = _selected_retailers(retailers, page.get("default_retailers", ()))
     query = (request.args.get("q") or "").strip()
@@ -272,7 +288,23 @@ def api_drugstore_offers():
 def api_offers_for(service: OfferService, week_labels: dict[str, dict[str, str]], default_week: str = "current"):
     zip_code = _resolve_request_zip_code()[0]
     selected_week = _clean_week(request.args.get("week"), week_labels, default_week)
-    result = load_offers_for_request(service, zip_code)
+    try:
+        result = load_offers_for_request(service, zip_code)
+    except Exception as exc:
+        LOGGER.exception("Failed to load offers for zip_code=%s: %s", zip_code, exc)
+        cached_getter = getattr(service, "get_cached_offers", None)
+        cached = cached_getter(zip_code) if cached_getter else None
+        if not cached and cached_getter:
+            cached = cached_getter(DEFAULT_CACHE_ZIP)
+        if cached:
+            result = cached
+            result.warnings.append("데이터 서버 연결이 지연되어 캐시된 할인 정보를 표시합니다.")
+        else:
+            result = OfferResult(
+                offers=[],
+                fetched_at=datetime.now(BERLIN_TZ).isoformat(),
+                warnings=["데이터를 일시적으로 불러올 수 없습니다. 잠시 후 새로고침을 눌러주세요."],
+            )
     offers = filter_offers_by_week(result.offers, selected_week)
     _enrich_atl_if_needed(offers, service, result.fetched_at, zip_code=zip_code)
     return jsonify(
@@ -721,24 +753,46 @@ def _selected_retailers(retailers: dict[str, str], default_retailers: tuple[str,
 
 def load_offers_for_request(service: OfferService, zip_code: str) -> OfferResult:
     refresh_mode = request.args.get("refresh")
+    cached_getter = getattr(service, "get_cached_offers", None)
+
     if refresh_mode == "1":
-        return service.get_offers(zip_code=zip_code, refresh=True)
+        try:
+            return service.get_offers(zip_code=zip_code, refresh=True)
+        except Exception:
+            LOGGER.exception("Live refresh failed for zip_code=%s; falling back to cache", zip_code)
+            if cached_getter:
+                cached = cached_getter(zip_code) or cached_getter(DEFAULT_CACHE_ZIP)
+                if cached:
+                    cached.warnings.append("새 데이터를 가져오지 못해 기존 캐시를 표시합니다.")
+                    return cached
+            return service.get_offers(zip_code=zip_code, refresh=False)
+
     if refresh_mode == "0":
         return service.get_offers(zip_code=zip_code, refresh=False)
 
-    cached_getter = getattr(service, "get_cached_offers", None)
     if cached_getter:
         cached = cached_getter(zip_code)
-        if cached:
+        if cached and cached.offers:
             _queue_refresh(service, zip_code)
             return cached
 
         default_cached = cached_getter(DEFAULT_CACHE_ZIP)
-        if default_cached:
+        if default_cached and default_cached.offers:
             _queue_refresh(service, zip_code)
             return default_cached
 
-    return service.get_offers(zip_code=zip_code, refresh=True)
+        if cached:
+            _queue_refresh(service, zip_code)
+            return cached
+
+    try:
+        return service.get_offers(zip_code=zip_code, refresh=False)
+    except Exception:
+        if cached_getter:
+            fallback = cached_getter(DEFAULT_CACHE_ZIP)
+            if fallback:
+                return fallback
+        raise
 
 
 def _queue_refresh(service: OfferService, zip_code: str) -> None:

@@ -330,6 +330,102 @@ def test_supermarket_page_shows_current_week_midweek_deals(monkeypatch):
     assert "26.11.2026 – 28.11.2026" in html
 
 
+def test_response_gzip_compression_and_static_caching(monkeypatch):
+    import gzip
+    import app.routes as routes
+
+    class FakeOfferService:
+        def get_offers(self, zip_code: str, refresh: bool = False) -> OfferResult:
+            return OfferResult(
+                offers=[_offer("Gzip Test Item", "edeka")],
+                fetched_at="2026-06-04T08:00:00+00:00",
+                warnings=[],
+            )
+
+    monkeypatch.setattr(routes, "datetime", FrozenDateTime)
+    monkeypatch.setattr(routes, "offer_service", lambda: FakeOfferService())
+    app = create_app()
+    client = app.test_client()
+
+    # 1. Without gzip header: uncompressed
+    resp_raw = client.get("/")
+    assert resp_raw.status_code == 200
+    assert "Content-Encoding" not in resp_raw.headers
+    assert b"Gzip Test Item" in resp_raw.get_data()
+
+    # 2. With gzip header: compressed
+    resp_gz = client.get("/", headers={"Accept-Encoding": "gzip, deflate"})
+    assert resp_gz.status_code == 200
+    assert resp_gz.headers.get("Content-Encoding") == "gzip"
+    decompressed = gzip.decompress(resp_gz.get_data())
+    assert b"Gzip Test Item" in decompressed
+
+    # 3. Static assets have long-term Cache-Control
+    resp_static = client.get("/static/css/main.css")
+    assert resp_static.status_code == 200
+    assert "public" in resp_static.headers.get("Cache-Control", "")
+    assert "31536000" in resp_static.headers.get("Cache-Control", "")
+
+
+def test_page_falls_back_gracefully_on_upstream_failure(monkeypatch):
+    import app.routes as routes
+
+    class FailingOfferService:
+        def get_cached_offers(self, zip_code: str):
+            if zip_code == "14195":
+                return OfferResult(
+                    offers=[_offer("Fallback Cached Butter", "edeka")],
+                    fetched_at="2026-06-04T08:00:00+00:00",
+                    warnings=[],
+                    from_cache=True,
+                )
+            return None
+
+        def get_offers(self, zip_code: str, refresh: bool = False):
+            raise RuntimeError("Upstream provider network timeout")
+
+    monkeypatch.setattr(routes, "datetime", FrozenDateTime)
+    monkeypatch.setattr(routes, "offer_service", lambda: FailingOfferService())
+    app = create_app()
+
+    # Request with refresh=1 where upstream fails
+    response = app.test_client().get("/?refresh=1")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    # Must not crash with 500, but fall back to cached data
+    assert "Fallback Cached Butter" in html
+
+
+def test_load_offers_falls_back_to_default_cache_when_requested_zip_cache_is_empty(monkeypatch):
+    import app.routes as routes
+
+    class FakeOfferService:
+        def get_cached_offers(self, zip_code: str):
+            if zip_code == "80331":
+                # Cached entry exists but has 0 offers (e.g. all expired)
+                return OfferResult(offers=[], fetched_at="2026-06-04T08:00:00+00:00", warnings=[])
+            if zip_code == "14195":
+                return OfferResult(
+                    offers=[_offer("Default PLZ Deals", "edeka")],
+                    fetched_at="2026-06-04T08:00:00+00:00",
+                    warnings=[],
+                )
+            return None
+
+        def get_offers(self, zip_code: str, refresh: bool = False):
+            raise AssertionError("Should not block on network when fallback cache has deals")
+
+    monkeypatch.setattr(routes, "datetime", FrozenDateTime)
+    monkeypatch.setattr(routes, "offer_service", lambda: FakeOfferService())
+    monkeypatch.setattr(routes, "_queue_refresh", lambda service, zip_code: None)
+    app = create_app()
+
+    response = app.test_client().get("/?zip=80331")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "Default PLZ Deals" in html
+
+
 def _offer(
     title: str,
     retailer_slug: str,

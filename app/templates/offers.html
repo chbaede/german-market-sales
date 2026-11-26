@@ -52,6 +52,8 @@
   '권역 행사': 'Territory Offer',
   '적용 범위 미확인': 'Unknown Scope',
   'Marktguru 전단지': 'Marktguru Flyer',
+  '할인 데이터 다시 불러오기': 'Retry / Refresh Deals',
+  '전체 마트 보기': 'Show All Stores',
   '비교할 상품명 입력 (예: Nutella, Coca Cola, Barilla, Balea)...': 'Enter product name to compare (e.g. Nutella, Coca Cola, Barilla, Balea)...'
 } %}
 
@@ -362,17 +364,29 @@
                    data-ad-format="auto"
                    data-full-width-responsive="true"></ins>
               <script>
-                   (adsbygoogle = window.adsbygoogle || []).push({});
+                   try { (adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) {}
               </script>
             </div>
           {% endif %}
         {% else %}
           <div class="empty-state">
             <p>Keine Angebote gefunden. <span class="ko">{{ render_ko("조건에 맞는 할인 항목이 없습니다.") }}</span></p>
-            {% if selected_week == "current" and week_counts.get("next", 0) %}
-              <a href="{{ week_links.next }}">
-                Nächste Woche anzeigen <span class="ko">{{ render_ko("다음 주 할인 보기") }}</span>
+            <div class="empty-state-actions" style="margin-top: 14px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
+              <a href="{{ url_for(page.refresh_endpoint, **request.args) }}" class="btn-retry" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; background: var(--primary, #1d7a46); color: #fff; border-radius: 8px; text-decoration: none; font-size: 0.95rem; font-weight: 500;">
+                ↻ {{ render_ko("할인 데이터 다시 불러오기") }}
               </a>
+              {% if selected_retailers|length < retailers|length %}
+                <a href="{{ url_for(request.endpoint or 'main.index', week=selected_week) }}" class="btn-retry-all" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; background: var(--surface, #fff); color: var(--text, #333); border: 1px solid var(--line, #ccc); border-radius: 8px; text-decoration: none; font-size: 0.95rem;">
+                  {{ render_ko("전체 마트 보기") }}
+                </a>
+              {% endif %}
+            </div>
+            {% if selected_week == "current" and week_counts.get("next", 0) %}
+              <div style="margin-top: 12px;">
+                <a href="{{ week_links.next }}">
+                  Nächste Woche anzeigen <span class="ko">{{ render_ko("다음 주 할인 보기") }}</span>
+                </a>
+              </div>
             {% endif %}
           </div>
         {% endfor %}
@@ -387,7 +401,7 @@
              data-ad-format="auto"
              data-full-width-responsive="true"></ins>
         <script>
-             (adsbygoogle = window.adsbygoogle || []).push({});
+             try { (adsbygoogle = window.adsbygoogle || []).push({}); } catch (e) {}
         </script>
       </div>
     </div>

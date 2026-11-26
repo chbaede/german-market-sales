@@ -322,9 +322,22 @@
     });
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timeoutId);
+      return response;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      throw err;
+    }
+  }
+
   async function detectViaClientIp() {
     try {
-      const ipRes = await fetch("https://ipwho.is/", { cache: "no-store" });
+      const ipRes = await fetchWithTimeout("https://ipwho.is/", { cache: "no-store" }, 3500);
       if (ipRes.ok) {
         const ipData = await ipRes.json();
         if (ipData && ipData.success !== false && String(ipData.country_code || "").toUpperCase() === "DE") {
@@ -335,7 +348,7 @@
             locateUrl.searchParams.set("lat", String(ipData.latitude));
             locateUrl.searchParams.set("lon", String(ipData.longitude));
           }
-          const normRes = await fetch(locateUrl);
+          const normRes = await fetchWithTimeout(locateUrl, {}, 3500);
           if (normRes.ok) {
             return await normRes.json();
           }
@@ -345,7 +358,7 @@
       // Fallback to server-side /api/locate
     }
     try {
-      const res = await fetch("/api/locate");
+      const res = await fetchWithTimeout("/api/locate", {}, 3500);
       if (res.ok) return await res.json();
     } catch (e) {
       // Ignore
@@ -366,7 +379,7 @@
         const locateUrl = new URL("/api/locate", window.location.origin);
         locateUrl.searchParams.set("lat", String(pos.coords.latitude));
         locateUrl.searchParams.set("lon", String(pos.coords.longitude));
-        const res = await fetch(locateUrl);
+        const res = await fetchWithTimeout(locateUrl, {}, 3500);
         if (res.ok) {
           const data = await res.json();
           if (data && data.detected && data.zip_code) {
@@ -469,7 +482,10 @@
     historyModalClose
   );
 
+  let lastPriceHistoryArgs = null;
+
   async function loadPriceHistory(title, brand, currentPrice) {
+    lastPriceHistoryArgs = { title, brand, currentPrice };
     openHistoryModal();
     if (!historyModalBody) return;
     historyModalBody.innerHTML = `<p class="tracker-loading">${tk("가격 변동 이력을 불러오는 중...", "Loading price history...")}</p>`;
@@ -480,12 +496,19 @@
       if (brand) url.searchParams.append("brand", brand);
       if (currentPrice) url.searchParams.append("price", currentPrice);
 
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url, {}, 6000);
       if (!res.ok) throw new Error("Price history request failed");
       const data = await res.json();
       renderPriceHistory(data);
     } catch (err) {
-      historyModalBody.innerHTML = `<p class="tracker-error">${tk("가격 이력을 불러오지 못했습니다.", "Failed to load price history.")}</p>`;
+      historyModalBody.innerHTML = `
+        <div class="tracker-error-state" style="text-align: center; padding: 20px 0;">
+          <p class="tracker-error" style="color: #c53030; margin-bottom: 12px;">${tk("네트워크가 불안정하여 가격 이력을 불러오지 못했습니다.", "Failed to load price history due to network delay.")}</p>
+          <button type="button" class="btn-card-link" data-retry-price-history style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 6px 14px; background: var(--primary, #1d7a46); color: #fff; border-radius: 6px; border: none; font-size: 0.9rem;">
+            ↻ ${tk("다시 시도", "Retry")}
+          </button>
+        </div>
+      `;
     }
   }
 
@@ -530,12 +553,19 @@
       url.searchParams.append("zip_code", zipCode);
       url.searchParams.append("week", week);
 
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url, {}, 8000);
       if (!res.ok) throw new Error("Compare failed");
       const data = await res.json();
       renderStoreComparison(data);
     } catch (err) {
-      compareModalBody.innerHTML = `<p class="tracker-error">${tk("비교 데이터를 가져오지 못했습니다.", "Failed to load store comparison.")}</p>`;
+      compareModalBody.innerHTML = `
+        <div class="tracker-error-state" style="text-align: center; padding: 20px 0;">
+          <p class="tracker-error" style="color: #c53030; margin-bottom: 12px;">${tk("네트워크가 불안정하여 비교 데이터를 가져오지 못했습니다.", "Failed to load store comparison due to network delay.")}</p>
+          <button type="button" class="btn-card-link" data-retry-compare="${escapeAttribute(query)}" style="cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 6px 14px; background: var(--primary, #1d7a46); color: #fff; border-radius: 6px; border: none; font-size: 0.9rem;">
+            ↻ ${tk("다시 시도", "Retry")}
+          </button>
+        </div>
+      `;
     }
   }
 
@@ -608,6 +638,22 @@
 
   // Card Event Delegation
   document.addEventListener("click", (e) => {
+    const retryHistoryBtn = e.target.closest("[data-retry-price-history]");
+    if (retryHistoryBtn && lastPriceHistoryArgs) {
+      loadPriceHistory(
+        lastPriceHistoryArgs.title,
+        lastPriceHistoryArgs.brand,
+        lastPriceHistoryArgs.currentPrice
+      );
+      return;
+    }
+
+    const retryCompareBtn = e.target.closest("[data-retry-compare]");
+    if (retryCompareBtn) {
+      runCompare(retryCompareBtn.dataset.retryCompare);
+      return;
+    }
+
     const historyBtn = e.target.closest("[data-price-history-btn]");
     if (historyBtn) {
       loadPriceHistory(
