@@ -92,27 +92,36 @@ def test_edeka_candidate_markets_falls_back_when_postfach_plz_is_empty(monkeypat
     provider = EdekaProvider(timeout=5, verify_tls=True)
     queried: list[str] = []
 
-    def fake_request_json(url: str, params: dict | None = None):
-        search = (params or {}).get("searchstring", "")
+    def fake_request_text(url: str, params: dict | None = None):
+        search = (params or {}).get("suchbegriff", "")
         queried.append(search)
         if search == "80313":
-            return {"markets": []}, False
+            return "<html><body><ul></ul></body></html>", False
         if search == "80331":
-            return {
-                "markets": [
-                    {
-                        "name": "EDEKA van Dungen",
-                        "url": "https://www.edeka.de/eh/suedbayern/edeka-van-dungen-otto-seidl-strasse-7/index.jsp",
-                        "isEdekaHomepageMarket": True,
-                    }
-                ]
-            }, False
-        return {"markets": []}, False
+            return (
+                """
+                <html><body><ul>
+                  <li id="results-munich-1">
+                    <disclosure-panel data-tracking-event='["select_market",{"market_name":"EDEKA van Dungen","market_gln":"123"}]'>
+                      <address>Sendlinger Straße 8-10, 80331 München</address>
+                      <select-as-favorite data-cookie-value='{"marketID":"10008502","lieblingsmarktName":"RURFS0EgdmFuIER1bmdlbg==","lieblingsmarktOrt":"TcO8bmNoZW4=","lieblingsmarktPLZ":"80331","lieblingsmarktStrasse":"U2VuZGxpbmdlciBTdHJhw59lIDgtMTA="}'></select-as-favorite>
+                      <a href="/maerkte/035282/angebote">Alle Angebote</a>
+                      <edeka-map center='["11.572","48.136"]'></edeka-map>
+                    </disclosure-panel>
+                  </li>
+                </ul></body></html>
+                """,
+                False,
+            )
+        return "<html><body><ul></ul></body></html>", False
 
-    monkeypatch.setattr(provider, "_request_json", fake_request_json)
+    monkeypatch.setattr(provider, "_request_text", fake_request_text)
     markets, _ = provider._candidate_markets("80313")
     assert len(markets) == 1
     assert markets[0]["name"] == "EDEKA van Dungen"
+    assert markets[0]["id"] == "10008502"
+    assert markets[0]["url"] == "https://www.edeka.de/maerkte/035282/angebote"
+    assert markets[0]["contact"]["address"]["postalCode"] == "80331"
     assert queried == ["80313", "80331"]
 
 

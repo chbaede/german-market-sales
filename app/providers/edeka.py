@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 from datetime import date, datetime, timedelta
+import json
 import re
 from urllib.parse import urljoin
 
@@ -29,7 +31,7 @@ EDEKA_USER_AGENT = (
 class EdekaProvider(OfferProvider):
     retailer_name = "EDEKA"
     retailer_slug = "edeka"
-    market_search_url = f"{EDEKA_BASE_URL}/api/marketsearch/markets"
+    market_search_url = f"{EDEKA_BASE_URL}/maerkte/suche/"
     user_agent = EDEKA_USER_AGENT
     default_headers = {"Accept-Language": "de-DE,de;q=0.9,en;q=0.8"}
     browser_impersonation = "chrome136"
@@ -347,9 +349,9 @@ class EdekaProvider(OfferProvider):
         any_insecure = False
         for query in search_queries:
             try:
-                payload, used_insecure = self._request_json(
+                html, used_insecure = self._request_text(
                     self.market_search_url,
-                    params={"searchstring": query},
+                    params={"suchbegriff": query},
                 )
                 any_insecure = any_insecure or used_insecure
             except Exception:
@@ -357,23 +359,52 @@ class EdekaProvider(OfferProvider):
                     raise
                 continue
 
-            markets = payload.get("markets") or []
-            candidates: list[dict] = []
-            for market in markets:
-                url = (market.get("url") or "").strip()
-                if market.get("isEdekaHomepageMarket") and url and (url.startswith("http://") or url.startswith("https://")):
-                    candidates.append(market)
-            for market in markets:
-                url = (market.get("url") or "").strip()
-                if url and (url.startswith("http://") or url.startswith("https://")) and market not in candidates:
-                    candidates.append(market)
+            candidates = self.markets_from_search_html(html, base_url=EDEKA_BASE_URL)
             if candidates:
-                return candidates[:8], any_insecure
+                return candidates[:12], any_insecure
 
         raise ValueError(f"No EDEKA market found for PLZ {zip_code}.")
 
+    @classmethod
+    def markets_from_search_html(cls, html: str, base_url: str = EDEKA_BASE_URL) -> list[dict]:
+        soup = BeautifulSoup(html, "html.parser")
+        candidates: list[dict] = []
+        seen_urls: set[str] = set()
+
+        cards = soup.find_all("li", id=re.compile(r"^results-"))
+        if not cards:
+            # Fallback if EDEKA changes the list item id attribute
+            cards = [
+                parent
+                for link in soup.find_all("a", href=re.compile(r"/maerkte/\d+/angebote"))
+                if (parent := link.find_parent(["li", "article"])) is not None
+            ]
+
+        for card in cards:
+            offers_link = card.find("a", href=re.compile(r"/maerkte/\d+/angebote"))
+            if not offers_link:
+                continue
+
+            offers_href = (offers_link.get("href") or "").strip()
+            if not offers_href:
+                continue
+            offers_url = urljoin(base_url, offers_href)
+            if offers_url in seen_urls:
+                continue
+            seen_urls.add(offers_url)
+
+            market = _parse_market_search_card(card, offers_url)
+            if market:
+                candidates.append(market)
+
+        return candidates
+
     def _offers_url(self, market_url: str) -> tuple[str, bool]:
-        response, used_insecure = self._request("GET", market_url.strip())
+        cleaned = market_url.strip()
+        if re.search(r"/maerkte/\d+/angebote/?$", cleaned):
+            return cleaned, False
+
+        response, used_insecure = self._request("GET", cleaned)
         response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")
@@ -391,6 +422,109 @@ class EdekaProvider(OfferProvider):
         if not base.endswith("/"):
             base = f"{base}/"
         return urljoin(base, "angebote/"), used_insecure
+
+
+def _decode_base64_field(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return clean_text(base64.b64decode(value).decode("utf-8", errors="ignore"))
+    except Exception:
+        return ""
+
+
+def _parse_market_search_card(card: Tag, offers_url: str) -> dict | None:
+    market_id = ""
+    name = ""
+    street = ""
+    postal_code = ""
+    city = ""
+    gln = ""
+
+    # 1. Preferred structured metadata from <select-as-favorite data-cookie-value="...">
+    fav_tag = card.find("select-as-favorite")
+    if fav_tag and fav_tag.get("data-cookie-value"):
+        try:
+            cookie_data = json.loads(str(fav_tag["data-cookie-value"]))
+            if isinstance(cookie_data, dict):
+                market_id = str(cookie_data.get("marketID") or "").strip()
+                name = _decode_base64_field(cookie_data.get("lieblingsmarktName"))
+                street = _decode_base64_field(cookie_data.get("lieblingsmarktStrasse"))
+                postal_code = clean_text(str(cookie_data.get("lieblingsmarktPLZ") or ""))
+                city = _decode_base64_field(cookie_data.get("lieblingsmarktOrt"))
+        except (ValueError, TypeError):
+            pass
+
+    # 2. Fallback store ID from phx-value-market-manager-id or URL path
+    if not market_id:
+        mm_tag = card.find(attrs={"phx-value-market-manager-id": True})
+        if mm_tag:
+            market_id = str(mm_tag.get("phx-value-market-manager-id") or "").strip()
+    if not market_id:
+        m_id = re.search(r"/maerkte/(\d+)/", offers_url)
+        if m_id:
+            market_id = m_id.group(1)
+
+    # 3. Fallback name & GLN from data-tracking-event or display heading
+    tracking_tag = card.find(attrs={"data-tracking-event": True})
+    if tracking_tag:
+        try:
+            tracking = json.loads(str(tracking_tag["data-tracking-event"]))
+            if isinstance(tracking, list) and len(tracking) >= 2 and isinstance(tracking[1], dict):
+                if not name:
+                    name = clean_text(tracking[1].get("market_name"))
+                gln = clean_text(tracking[1].get("market_gln"))
+        except (ValueError, TypeError):
+            pass
+    if not name:
+        display_span = card.find("span", class_=lambda value: value and "font-display" in str(value))
+        if display_span:
+            name = clean_text(display_span.get_text(" ", strip=True))
+
+    # 4. Fallback address fields from <address> tag ("Clayallee 171-177, 14195 Berlin")
+    addr_tag = card.find("address")
+    if addr_tag and not (street and postal_code and city):
+        addr_text = clean_text(addr_tag.get_text(" ", strip=True))
+        m_addr = re.match(r"^(.*?),\s*(\d{5})\s+(.+)$", addr_text)
+        if m_addr:
+            street = street or clean_text(m_addr.group(1))
+            postal_code = postal_code or m_addr.group(2)
+            city = city or clean_text(m_addr.group(3))
+
+    # 5. Extract coordinates from <edeka-map center='["lon", "lat"]'>
+    coordinates: dict[str, float] | None = None
+    map_tag = card.find("edeka-map")
+    if map_tag and map_tag.get("center"):
+        try:
+            center = json.loads(str(map_tag["center"]))
+            if isinstance(center, list) and len(center) == 2:
+                lon = float(center[0])
+                lat = float(center[1])
+                coordinates = {"lat": lat, "lon": lon}
+        except (ValueError, TypeError):
+            pass
+
+    if not market_id:
+        return None
+
+    market: dict = {
+        "id": market_id,
+        "name": name or f"EDEKA {market_id}",
+        "url": offers_url,
+        "isEdekaHomepageMarket": True,
+        "contact": {
+            "address": {
+                "street": street,
+                "postalCode": postal_code,
+                "city": city,
+            }
+        },
+    }
+    if gln:
+        market["gln"] = gln
+    if coordinates:
+        market["coordinates"] = coordinates
+    return market
 
 
 def _page_validity(soup: BeautifulSoup) -> tuple[str | None, str | None]:

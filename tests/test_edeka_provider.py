@@ -191,4 +191,53 @@ def test_edeka_dialog_validity_parses_deal_specific_dates():
     assert offers[4].valid_to == "2026-11-28T23:59:59+01:00"
 
 
+def test_edeka_markets_from_search_html_parses_cards_and_skips_no_offers():
+    html = """
+    <html>
+      <body>
+        <ul>
+          <li id="results-kiosk-no-offers">
+            <address>Glockengiesserwall 8, 20095 Hamburg</address>
+            <a href="/maerkte/214043/">Zur Marktseite</a>
+          </li>
+          <li id="results-clayallee">
+            <disclosure-panel data-tracking-event='["select_market",{"market_name":"EDEKA Clayallee","market_gln":"4313515121730"}]'>
+              <span class="font-display">EDEKA Clayallee</span>
+              <address>Clayallee 171-177, 14195 Berlin</address>
+              <select-as-favorite data-cookie-value='{"marketID":"10006945","lieblingsmarktName":"RURFS0EgQ2xheWFsbGVl","lieblingsmarktOrt":"QmVybGlu","lieblingsmarktPLZ":"14195","lieblingsmarktStrasse":"Q2xheWFsbGVlIDE3MS0xNzc="}'></select-as-favorite>
+              <a href="/maerkte/801006/angebote">Alle Angebote</a>
+              <a href="/maerkte/801006/">Zur Marktseite</a>
+              <edeka-map center='["13.27077","52.45215"]'></edeka-map>
+            </disclosure-panel>
+          </li>
+        </ul>
+      </body>
+    </html>
+    """
+    markets = EdekaProvider.markets_from_search_html(html)
+    assert len(markets) == 1
+    m = markets[0]
+    assert m["id"] == "10006945"
+    assert m["name"] == "EDEKA Clayallee"
+    assert m["url"] == "https://www.edeka.de/maerkte/801006/angebote"
+    assert m["contact"]["address"] == {
+        "street": "Clayallee 171-177",
+        "postalCode": "14195",
+        "city": "Berlin",
+    }
+    assert m["coordinates"] == {"lat": 52.45215, "lon": 13.27077}
+
+
+def test_edeka_offers_url_short_circuits_direct_angebote_url(monkeypatch):
+    provider = EdekaProvider()
+
+    def fail_request(*args, **kwargs):
+        raise AssertionError("Should not issue extra HTTP request for direct /maerkte/<id>/angebote URL")
+
+    monkeypatch.setattr(provider, "_request", fail_request)
+    url, used_insecure = provider._offers_url("https://www.edeka.de/maerkte/801006/angebote")
+    assert url == "https://www.edeka.de/maerkte/801006/angebote"
+    assert used_insecure is False
+
+
 
