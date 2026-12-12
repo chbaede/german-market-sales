@@ -69,10 +69,11 @@ def test_drugstore_page_uses_separate_api_and_storage(monkeypatch):
     assert 'name="retailer" value="budnikowsky" checked' not in html
     assert "data-share-page" in html
     assert "site-footer" in html
-    assert "Nächste Woche" in html
+    assert "Nächste Woche" not in html
+    assert "다음 주" not in html
 
 
-def test_week_counts_respect_selected_retailer(monkeypatch):
+def test_drugstore_page_hides_next_week_switcher(monkeypatch):
     import app.routes as routes
 
     class FakeDrugstoreService:
@@ -93,9 +94,8 @@ def test_week_counts_respect_selected_retailer(monkeypatch):
 
     html = response.get_data(as_text=True)
     assert response.status_code == 200
-    assert ">0</strong>" in html
-    assert ">1</strong>" in html
-    assert "다음 주 할인 보기" in html
+    assert "week-switch" not in html
+    assert "다음 주 할인 보기" not in html
 
 
 def _offer(identifier: str, retailer: str, retailer_slug: str, valid_from: str) -> Offer:

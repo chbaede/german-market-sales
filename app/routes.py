@@ -134,8 +134,6 @@ def render_offer_page(
     has_saved_plz = has_explicit_zip or bool(_clean_zip(request.cookies.get("plz")))
     week_labels = page.get("week_labels", WEEK_LABELS)
     default_week = page.get("default_week", "current")
-    if default_week == "current" and datetime.now(BERLIN_TZ).weekday() == 6:
-        default_week = "next"
     selected_week = _clean_week(request.args.get("week"), week_labels, default_week)
     try:
         result = load_offers_for_request(service, zip_code)

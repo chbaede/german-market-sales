@@ -3,7 +3,6 @@ from pathlib import Path
 
 WEEK_LABELS = {
     "current": {"de": "Diese Woche", "ko": "이번 주", "en": "This week"},
-    "next": {"de": "Nächste Woche", "ko": "다음 주", "en": "Next week"},
 }
 
 SUPERMARKET_PAGE = {

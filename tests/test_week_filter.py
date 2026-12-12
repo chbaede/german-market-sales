@@ -75,7 +75,7 @@ def test_filter_offers_by_week_includes_overlapping_next_week_offers():
     assert ends_this_week not in next_offers
 
 
-def test_supermarket_page_defaults_to_next_week_on_sunday(monkeypatch):
+def test_supermarket_page_removes_next_week_tab_and_stays_current_on_sunday(monkeypatch):
     import app.routes as routes
     from app import create_app
     from app.models import OfferResult
@@ -89,6 +89,7 @@ def test_supermarket_page_defaults_to_next_week_on_sunday(monkeypatch):
         def get_offers(self, zip_code: str, refresh: bool = False) -> OfferResult:
             return OfferResult(
                 offers=[
+                    _offer("Current Week Deal", "2026-06-01T00:00:00+02:00", "2026-06-07T23:59:59+02:00", "edeka"),
                     _offer("Next Week Deal", "2026-06-08T00:00:00+02:00", "2026-06-14T23:59:59+02:00", "edeka"),
                 ],
                 fetched_at="2026-06-07T08:00:00+00:00",
@@ -101,8 +102,10 @@ def test_supermarket_page_defaults_to_next_week_on_sunday(monkeypatch):
     response = app.test_client().get("/")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    # The 'next' week pill should be active on Sunday by default
-    assert "week=next" in html or "Next Week Deal" in html
+    assert "week-switch" not in html
+    assert "Nächste Woche" not in html
+    assert "Current Week Deal" in html
+    assert "Next Week Deal" not in html
 
 
 def test_current_week_includes_deals_starting_later_in_current_week():

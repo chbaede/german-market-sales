@@ -41,7 +41,7 @@ class ReweProvider(OfferProvider):
             warnings.append("REWE 공식 페이지 요청은 TLS 인증서 검증 실패로 한 번 비검증 모드로 재시도했습니다.")
 
         offers: list[Offer] = []
-        for week, label in (("current", "Diese Woche"), ("next", "Nächste Woche")):
+        for week, label in (("current", "Diese Woche"),):
             valid_from, valid_to = _week_validity(html, label)
             offer_requests = self.offer_requests_from_html(html, limit=limit, week=week)
             if not offer_requests:

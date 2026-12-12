@@ -21,10 +21,7 @@
   '유효기간': 'Valid',
   '전단지': 'Flyer',
   '조건에 맞는 할인 항목이 없습니다.': 'No offers found.',
-  '다음 주 할인 보기': 'View next week',
   '새로고침': 'Refresh',
-  '다음 주 데이터 있음': 'Next week available',
-  '아직 소스에서 다음 주 상품이 안 넘어옴': 'Next week not yet published',
   '공유': 'Share',
   '맨 위로': 'Top',
   '가격 이력': 'History',
@@ -94,35 +91,7 @@
 
 <main class="layout">
   <section class="control-card">
-    <nav class="week-switch" aria-label="offer week">
-      {% for week_key, label in week_labels.items() %}
-        <a class="week-tab {% if selected_week == week_key %}is-active{% endif %}" href="{{ week_links[week_key] }}">
-          <span class="week-tab-text">
-            <span class="week-tab-main">{% if lang == "en" %}{{ label.en }}{% else %}{{ label.ko }}{% endif %}</span>
-            <span class="week-tab-sub">{{ label.de }}</span>
-          </span>
-          <strong>{{ week_counts[week_key] }}</strong>
-        </a>
-      {% endfor %}
-    </nav>
-
-    {% if selected_week == "next" and retailer_week_status.missing %}
-      <section class="availability-note" aria-label="next week retailer availability">
-        {% if retailer_week_status.available %}
-          <p>
-            <strong>{{ render_ko("다음 주 데이터 있음") }}:</strong>
-            <span>{{ retailer_week_status.available | map(attribute="label") | join(", ") }}</span>
-          </p>
-        {% endif %}
-        <p>
-          <strong>{{ render_ko("아직 소스에서 다음 주 상품이 안 넘어옴") }}:</strong>
-          <span>{{ retailer_week_status.missing | map(attribute="label") | join(", ") }}</span>
-        </p>
-      </section>
-    {% endif %}
-
     <form class="filters" method="get" data-filter-form>
-      <input type="hidden" name="week" value="{{ selected_week }}">
       <input type="hidden" name="retailer_filter" value="1">
 
       <div class="location-bar" data-location-bar data-current-plz="{{ zip_code }}" data-has-saved-plz="{{ '1' if has_saved_plz else '0' }}">
@@ -376,18 +345,11 @@
                 ↻ {{ render_ko("할인 데이터 다시 불러오기") }}
               </a>
               {% if selected_retailers|length < retailers|length %}
-                <a href="{{ url_for(request.endpoint or 'main.index', week=selected_week) }}" class="btn-retry-all" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; background: var(--surface, #fff); color: var(--text, #333); border: 1px solid var(--line, #ccc); border-radius: 8px; text-decoration: none; font-size: 0.95rem;">
+                <a href="{{ url_for(request.endpoint or 'main.index') }}" class="btn-retry-all" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; background: var(--surface, #fff); color: var(--text, #333); border: 1px solid var(--line, #ccc); border-radius: 8px; text-decoration: none; font-size: 0.95rem;">
                   {{ render_ko("전체 마트 보기") }}
                 </a>
               {% endif %}
             </div>
-            {% if selected_week == "current" and week_counts.get("next", 0) %}
-              <div style="margin-top: 12px;">
-                <a href="{{ week_links.next }}">
-                  Nächste Woche anzeigen <span class="ko">{{ render_ko("다음 주 할인 보기") }}</span>
-                </a>
-              </div>
-            {% endif %}
           </div>
         {% endfor %}
       </section>
